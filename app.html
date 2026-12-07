@@ -58,6 +58,8 @@ input.search{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--li
 .b-wait{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}
 .b-bad{background:color-mix(in srgb,var(--neg) 15%,transparent);color:var(--neg)}
 .b-n{background:var(--accent-soft);color:var(--accent)}
+.lgip{direction:ltr;unicode-bidi:isolate;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.lgdev{display:flex;gap:8px;margin-top:8px}.lgdev input{flex:1;margin:0}
 .rbar{display:block;height:5px;background:var(--line);border-radius:3px;margin-top:5px;overflow:hidden}
 .rbar i{display:block;height:100%;background:var(--accent);border-radius:3px}.rbar i.b{background:var(--warn)}
 .rm .n{flex:0 0 64px}.rbars{flex:1;display:grid;grid-template-columns:1fr auto;column-gap:8px;align-items:center}.rbars .rbar{margin:3px 0}.rbars small{font-size:11.5px;color:var(--muted);white-space:nowrap}
@@ -174,6 +176,7 @@ nav button.on{color:var(--accent);font-weight:700}
   <h1>گزارش مدیریت</h1>
   <p>برای دیدن گزارش، رمز را وارد کنید</p>
   <input id="pw" type="password" autocomplete="current-password" placeholder="رمز">
+  <input id="devName" type="text" autocomplete="off" placeholder="نام این دستگاه (مثلاً گوشی مدیر)" hidden>
   <button type="submit">ورود</button>
   <div class="err" id="err"></div>
 </form></div>
@@ -184,6 +187,7 @@ nav button.on{color:var(--accent);font-weight:700}
   <section class="page on" id="p-home">
     <button class="repbtn" data-go="ntsw" id="ntHome"><span>🧾 سامانه جامع تجارت</span><span>‹</span></button>
     <button class="repbtn" data-go="rep"><span>📊 گزارش مدیریتی خرید و فروش</span><span>‹</span></button>
+    <button class="repbtn" data-go="logins"><span>🔐 گزارش ورود به داشبورد</span><span>‹</span></button>
     <div class="card"><h2>مانده بانک‌ها</h2><div class="big" id="cashTotal"></div><div class="list" id="cashList" style="margin-top:6px"></div><div class="hint" style="margin-top:6px">برای دیدن گردش حساب، روی هر ردیف بزنید</div></div>
     <div class="card"><h2>فروش</h2><div class="grid3" id="salesK"></div></div>
     <div class="card"><h2>خرید</h2><div class="grid3" id="buyK"></div></div>
@@ -243,6 +247,14 @@ nav button.on{color:var(--accent);font-weight:700}
     </div>
   </section>
 
+  <section class="page" id="p-logins">
+    <button class="back" data-go="home">› بازگشت</button>
+    <div class="card"><h2>آخرین ورود هر دستگاه</h2><div class="list" id="lgLast"></div>
+      <div class="hint" id="lgInfo" style="margin-top:6px"></div>
+      <div class="lgdev"><input class="search" id="lgName" placeholder="نام این دستگاه"><button class="btn2" id="lgSave">ذخیره نام</button></div>
+    </div>
+    <div class="card"><h2>همه‌ی ورودها</h2><div class="hint">جدیدترین بالاست · دو ماه اخیر</div><div class="list" id="lgList"></div></div>
+  </section>
   <section class="page" id="p-detail">
     <button class="back" id="back">› بازگشت</button>
     <div class="card"><div class="dhead"><h2 id="dTitle"></h2><span class="badge b-n" id="dBadge"></span></div><div class="meta" id="dMeta"></div><div id="dBody"></div></div>
@@ -431,6 +443,7 @@ function show(page, keepNav) {
   if (page === "pf") PF.init();
   if (page === "rep") REP.render();
   if (page === "ntsw") NT.render();
+  if (page === "logins") LG.render();
   if (page !== "detail") lastPage = page;
   if (!keepNav) document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("on", x.dataset.p === page));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + page));
@@ -460,7 +473,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 $("#lf").onsubmit = async e => {
   e.preventDefault();
   const pw = $("#pw").value; $("#err").textContent = "در حال باز کردن…";
-  try { D = await load(pw); try { sessionStorage.setItem("pw", pw); } catch {} lastLoad = Date.now(); $("#err").textContent = ""; unlock(); }
+  try { D = await load(pw); try { sessionStorage.setItem("pw", pw); } catch {} lastLoad = Date.now(); $("#err").textContent = ""; LG.setName($("#devName").value); unlock(); LG.record("login"); }
   catch (x) { $("#err").textContent = x.message === "net" ? "اتصال برقرار نشد، دوباره امتحان کنید" : "رمز اشتباه است"; }
 };
 $("#logout").onclick = e => { e.preventDefault(); try { sessionStorage.removeItem("pw"); } catch {} location.reload(); };
@@ -468,7 +481,101 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => show(b.d
 document.querySelectorAll("#pSeg button").forEach(b => b.onclick = () => { pFilter = b.dataset.f; document.querySelectorAll("#pSeg button").forEach(x => x.classList.toggle("on", x === b)); renderParties(); });
 document.querySelectorAll("#iSeg button").forEach(b => b.onclick = () => { iFilter = b.dataset.f; document.querySelectorAll("#iSeg button").forEach(x => x.classList.toggle("on", x === b)); renderInv(); });
 $("#pq").oninput = renderParties; $("#iq").oninput = renderInv; $("#sq").oninput = renderStock;
-(async () => { let pw = null; try { pw = sessionStorage.getItem("pw"); } catch {} if (pw) { try { D = await load(pw); unlock(); } catch {} } })();
+(async () => { let pw = null; try { pw = sessionStorage.getItem("pw"); } catch {} if (pw) { try { D = await load(pw); unlock(); LG.record("resume"); } catch {} } })();
+// ================= گزارش ورود: چه دستگاهی، با چه IP، کِی وارد داشبورد شده =================
+// ثبت در فایل logs/YYYY-MM.json یک مخزن خصوصی GitHub. آدرس مخزن و کلید آن داخل همان data.enc.json قفل‌شده است (D.log).
+const LG = (() => {
+  const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
+  const put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  const cfg = () => (D && D.log && D.log.repo && D.log.token) ? D.log : null;
+  function devId() { let d = get("lg_id"); if (!d) { d = Math.random().toString(36).slice(2, 10); put("lg_id", d); } return d; }
+  function ua() {
+    const u = navigator.userAgent;
+    const os = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Windows/.test(u) ? "Windows" : /Mac OS X/.test(u) ? "Mac" : /Linux/.test(u) ? "Linux" : "دستگاه نامشخص";
+    const br = /Edg\//.test(u) ? "Edge" : /OPR\//.test(u) ? "Opera" : /CriOS|Chrome\//.test(u) ? "Chrome" : /FxiOS|Firefox\//.test(u) ? "Firefox" : /Safari\//.test(u) ? "Safari" : "";
+    let app = false; try { app = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches; } catch {}
+    return os + (br ? " · " + br : "") + (app ? " · آیکون صفحه اصلی" : "");
+  }
+  const name = () => get("lg_name") || "";
+  function setName(v) { v = String(v || "").trim().slice(0, 40); if (v) put("lg_name", v); }
+  async function myIp() {
+    for (const u of ["https://api.ipify.org?format=json", "https://api64.ipify.org?format=json", "https://ipapi.co/json/"]) {
+      const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 5000);
+      try { const r = await fetch(u, {cache: "no-store", signal: ac.signal}); if (r.ok) { const j = await r.json(); if (j.ip) return String(j.ip); } } catch {}
+      finally { clearTimeout(tm); }
+    }
+    return "";
+  }
+  const dec = c => new TextDecoder().decode(Uint8Array.from(atob(String(c).replace(/\s/g, "")), ch => ch.charCodeAt(0)));
+  function enc(s) { const b = new TextEncoder().encode(s); let o = ""; for (let i = 0; i < b.length; i += 0x8000) o += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(o); }
+  const ym = d => d.toISOString().slice(0, 7);
+  const api = f => `https://api.github.com/repos/${cfg().repo}/contents/logs/${f}.json`;
+  const hdr = () => ({Authorization: "Bearer " + cfg().token, Accept: "application/vnd.github+json"});
+  async function readMonth(m) {
+    const r = await fetch(api(m) + "?t=" + Date.now(), {headers: hdr(), cache: "no-store"});
+    if (r.status === 404) return {list: [], sha: null};
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json(); let list = []; try { list = JSON.parse(dec(j.content)); } catch {}
+    return {list: Array.isArray(list) ? list : [], sha: j.sha};
+  }
+  let busy = false;
+  async function flush() {
+    if (!cfg() || busy) return; busy = true;
+    try {
+      let q = []; try { q = JSON.parse(get("lg_q") || "[]"); } catch {}
+      if (!q.length) return;
+      const byM = {}; q.forEach(e => (byM[ym(new Date(e.t))] ||= []).push(e));
+      let left = [];
+      for (const m in byM) {
+        let ok = false;
+        for (let a = 0; a < 3 && !ok; a++) {
+          try {
+            const {list, sha} = await readMonth(m);
+            const have = new Set(list.map(e => e.id + e.t));
+            const all = list.concat(byM[m].filter(e => !have.has(e.id + e.t)));
+            const r = await fetch(api(m), {method: "PUT", headers: hdr(), body: JSON.stringify({message: "login " + m, content: enc(JSON.stringify(all)), ...(sha ? {sha} : {})})});
+            if (r.ok) ok = true; else if (r.status !== 409 && r.status !== 422) break;
+          } catch { break; }
+        }
+        if (!ok) left = left.concat(byM[m]);
+      }
+      put("lg_q", JSON.stringify(left.slice(-200)));
+    } finally { busy = false; }
+  }
+  async function record(kind) {
+    if (!cfg()) return;
+    // باز شدن دوباره‌ی صفحه در همان جلسه، حداکثر هر ۳۰ دقیقه یک بار ثبت می‌شود
+    if (kind === "resume" && Date.now() - (+get("lg_last") || 0) < 30 * 60000) return;
+    put("lg_last", String(Date.now()));
+    const e = {t: new Date().toISOString(), k: kind, dev: name() || ua(), ua: ua(), id: devId(), ip: await myIp()};
+    let q = []; try { q = JSON.parse(get("lg_q") || "[]"); } catch {}
+    q.push(e); put("lg_q", JSON.stringify(q.slice(-200)));
+    flush();
+  }
+  const when = t => { try { return new Date(t).toLocaleString("fa-IR-u-ca-persian", {timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"}).replace(/[,،]\s*/, " ساعت "); } catch { return t; } };
+  const ipCell = ip => ip ? `<span class="lgip">${esc(ip)}</span>` : `<span class="sub">IP نامشخص</span>`;
+  const KIND = {login: "ورود با رمز", resume: "باز کردن دوباره (بدون رمز)"};
+  async function render() {
+    $("#lgName").value = name();
+    $("#lgLast").innerHTML = $("#lgList").innerHTML = "";
+    if (!cfg()) { $("#lgInfo").innerHTML = "گزارش ورود هنوز راه‌اندازی نشده: کلید مخزن گزارش در config.json وارد نشده است."; return; }
+    $("#lgInfo").textContent = "در حال خواندن…";
+    await flush();
+    const now = new Date(), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15));
+    let all = [];
+    try { for (const m of [ym(now), ym(prev)]) all = all.concat((await readMonth(m)).list); }
+    catch (x) { $("#lgInfo").textContent = "خواندن گزارش ممکن نشد (" + x.message + "). اینترنت یا کلید مخزن گزارش را بررسی کنید."; return; }
+    all.sort((a, b) => b.t < a.t ? -1 : b.t > a.t ? 1 : 0);
+    const last = {}; all.forEach(e => { if (!last[e.id]) last[e.id] = e; });
+    const me = devId();
+    $("#lgLast").innerHTML = Object.values(last).map(e => row(e.dev + (e.id === me ? " (همین دستگاه)" : ""), ipCell(e.ip), "", faD(when(e.t)) + " · " + esc(e.ua))).join("") || `<div class="empty">هنوز ورودی ثبت نشده</div>`;
+    $("#lgList").innerHTML = all.slice(0, 300).map(e => row(e.dev, ipCell(e.ip), "", faD(when(e.t)) + " · " + (KIND[e.k] || "") + " · " + esc(e.ua))).join("") || `<div class="empty">موردی نیست</div>`;
+    $("#lgInfo").innerHTML = `${fa(all.length)} ورود در دو ماه اخیر · IP اینترنت موبایل و VPN ممکن است مدام عوض شود.`;
+  }
+  $("#lgSave").onclick = () => { const v = $("#lgName").value.trim(); if (!v) return; put("lg_name", v); $("#lgSave").textContent = "ذخیره شد ✓"; setTimeout(() => $("#lgSave").textContent = "ذخیره نام", 1500); };
+  if (!name()) $("#devName").hidden = false;
+  return {record, render, setName, flush};
+})();
 // ================= سامانه جامع تجارت: وضعیت ثبت/دریافت هر فاکتور رسمی =================
 const NT = (() => {
   const REPO = "zohrehos1376-maker/altin-ep", FILE = "ntsw.enc.json";
