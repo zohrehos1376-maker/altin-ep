@@ -58,6 +58,7 @@ input.search{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--li
 .b-wait{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}
 .b-bad{background:color-mix(in srgb,var(--neg) 15%,transparent);color:var(--neg)}
 .b-n{background:var(--accent-soft);color:var(--accent)}
+.repbtn[hidden]{display:none}
 .lgip{direction:ltr;unicode-bidi:isolate;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
 .lgdev{display:flex;gap:8px;margin-top:8px}.lgdev input{flex:1;margin:0}
 .rbar{display:block;height:5px;background:var(--line);border-radius:3px;margin-top:5px;overflow:hidden}
@@ -187,7 +188,7 @@ nav button.on{color:var(--accent);font-weight:700}
   <section class="page on" id="p-home">
     <button class="repbtn" data-go="ntsw" id="ntHome"><span>🧾 سامانه جامع تجارت</span><span>‹</span></button>
     <button class="repbtn" data-go="rep"><span>📊 گزارش مدیریتی خرید و فروش</span><span>‹</span></button>
-    <button class="repbtn" data-go="logins"><span>🔐 گزارش ورود به داشبورد</span><span>‹</span></button>
+    <button class="repbtn" data-go="logins" id="lgHome" hidden><span>🔐 گزارش ورود و خروج</span><span>‹</span></button>
     <div class="card"><h2>مانده بانک‌ها</h2><div class="big" id="cashTotal"></div><div class="list" id="cashList" style="margin-top:6px"></div><div class="hint" style="margin-top:6px">برای دیدن گردش حساب، روی هر ردیف بزنید</div></div>
     <div class="card"><h2>فروش</h2><div class="grid3" id="salesK"></div></div>
     <div class="card"><h2>خرید</h2><div class="grid3" id="buyK"></div></div>
@@ -249,11 +250,11 @@ nav button.on{color:var(--accent);font-weight:700}
 
   <section class="page" id="p-logins">
     <button class="back" data-go="home">› بازگشت</button>
-    <div class="card"><h2>آخرین ورود هر دستگاه</h2><div class="list" id="lgLast"></div>
+    <div class="card"><h2>آخرین فعالیت هر دستگاه</h2><div class="list" id="lgLast"></div>
       <div class="hint" id="lgInfo" style="margin-top:6px"></div>
       <div class="lgdev"><input class="search" id="lgName" placeholder="نام این دستگاه"><button class="btn2" id="lgSave">ذخیره نام</button></div>
-    </div>
-    <div class="card"><h2>همه‌ی ورودها</h2><div class="hint">جدیدترین بالاست · دو ماه اخیر</div><div class="list" id="lgList"></div></div>
+    <button class="btn2" id="lgAdmOff" style="margin-top:8px">غیرفعال کردن حالت مدیر روی این دستگاه</button></div>
+    <div class="card"><h2>همه‌ی ورودها و خروج‌ها</h2><div class="hint">جدیدترین بالاست · دو ماه اخیر</div><div class="list" id="lgList"></div></div>
   </section>
   <section class="page" id="p-detail">
     <button class="back" id="back">› بازگشت</button>
@@ -443,13 +444,13 @@ function show(page, keepNav) {
   if (page === "pf") PF.init();
   if (page === "rep") REP.render();
   if (page === "ntsw") NT.render();
-  if (page === "logins") LG.render();
+  if (page === "logins") { if (!LG.isAdmin()) page = "home"; else LG.render(); }
   if (page !== "detail") lastPage = page;
   if (!keepNav) document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("on", x.dataset.p === page));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + page));
   scrollTo(0, 0);
 }
-function unlock() { $("#lock").style.display = "none"; $("#app").hidden = false; $("#nav").hidden = false; render(); NT.load(); }
+function unlock() { $("#lock").style.display = "none"; $("#app").hidden = false; $("#nav").hidden = false; render(); NT.load(); LG.applyAdmin(); }
 
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-led],[data-card],[data-inv],[data-go]"); if (!t) return;
@@ -476,7 +477,7 @@ $("#lf").onsubmit = async e => {
   try { D = await load(pw); try { sessionStorage.setItem("pw", pw); } catch {} lastLoad = Date.now(); $("#err").textContent = ""; LG.setName($("#devName").value); unlock(); LG.record("login"); }
   catch (x) { $("#err").textContent = x.message === "net" ? "اتصال برقرار نشد، دوباره امتحان کنید" : "رمز اشتباه است"; }
 };
-$("#logout").onclick = e => { e.preventDefault(); try { sessionStorage.removeItem("pw"); } catch {} location.reload(); };
+$("#logout").onclick = async e => { e.preventDefault(); await Promise.race([LG.record("logout"), new Promise(r => setTimeout(r, 4000))]); try { sessionStorage.removeItem("pw"); } catch {} location.reload(); };
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => show(b.dataset.p));
 document.querySelectorAll("#pSeg button").forEach(b => b.onclick = () => { pFilter = b.dataset.f; document.querySelectorAll("#pSeg button").forEach(x => x.classList.toggle("on", x === b)); renderParties(); });
 document.querySelectorAll("#iSeg button").forEach(b => b.onclick = () => { iFilter = b.dataset.f; document.querySelectorAll("#iSeg button").forEach(x => x.classList.toggle("on", x === b)); renderInv(); });
@@ -550,11 +551,25 @@ const LG = (() => {
     const e = {t: new Date().toISOString(), k: kind, dev: name() || ua(), ua: ua(), id: devId(), ip: await myIp()};
     let q = []; try { q = JSON.parse(get("lg_q") || "[]"); } catch {}
     q.push(e); put("lg_q", JSON.stringify(q.slice(-200)));
-    flush();
+    return flush();
+  }
+  // ---- حالت مدیر: فقط دستگاهی که کد مدیر رویش وارد شده، دکمه‌ی گزارش را می‌بیند ----
+  async function hash(code) {
+    const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("altin-adm:" + normDigits(String(code).trim())));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+  }
+  const isAdmin = () => !!(D && D.admin && get("lg_adm") === D.admin);
+  function applyAdmin() { const b = $("#lgHome"); if (b) b.hidden = !isAdmin(); }
+  async function askAdmin() {
+    if (!D || !D.admin) return;
+    if (isAdmin()) { show("logins"); return; }
+    const c = window.prompt("کد مدیر:"); if (!c) return;
+    if (await hash(c) === D.admin) { put("lg_adm", D.admin); applyAdmin(); show("logins"); }
+    else alert("کد اشتباه است");
   }
   const when = t => { try { return new Date(t).toLocaleString("fa-IR-u-ca-persian", {timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"}).replace(/[,،]\s*/, " ساعت "); } catch { return t; } };
   const ipCell = ip => ip ? `<span class="lgip">${esc(ip)}</span>` : `<span class="sub">IP نامشخص</span>`;
-  const KIND = {login: "ورود با رمز", resume: "باز کردن دوباره (بدون رمز)"};
+  const KIND = {login: "ورود با رمز", resume: "باز کردن دوباره (بدون رمز)", logout: "خروج"};
   async function render() {
     $("#lgName").value = name();
     $("#lgLast").innerHTML = $("#lgList").innerHTML = "";
@@ -572,9 +587,12 @@ const LG = (() => {
     $("#lgList").innerHTML = all.slice(0, 300).map(e => row(e.dev, ipCell(e.ip), "", faD(when(e.t)) + " · " + (KIND[e.k] || "") + " · " + esc(e.ua))).join("") || `<div class="empty">موردی نیست</div>`;
     $("#lgInfo").innerHTML = `${fa(all.length)} ورود در دو ماه اخیر · IP اینترنت موبایل و VPN ممکن است مدام عوض شود.`;
   }
+  $("#lgAdmOff").onclick = () => { try { localStorage.removeItem("lg_adm"); } catch {} applyAdmin(); show("home"); };
+  // پنج بار زدن پشت‌سرهم روی نام شرکت، کادر کد مدیر را باز می‌کند
+  let taps = 0, tapT; $("#co").addEventListener("click", () => { taps++; clearTimeout(tapT); tapT = setTimeout(() => taps = 0, 1500); if (taps >= 5) { taps = 0; askAdmin(); } });
   $("#lgSave").onclick = () => { const v = $("#lgName").value.trim(); if (!v) return; put("lg_name", v); $("#lgSave").textContent = "ذخیره شد ✓"; setTimeout(() => $("#lgSave").textContent = "ذخیره نام", 1500); };
   if (!name()) $("#devName").hidden = false;
-  return {record, render, setName, flush};
+  return {record, render, setName, flush, applyAdmin, isAdmin};
 })();
 // ================= سامانه جامع تجارت: وضعیت ثبت/دریافت هر فاکتور رسمی =================
 const NT = (() => {
